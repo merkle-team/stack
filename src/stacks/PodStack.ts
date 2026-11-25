@@ -249,6 +249,28 @@ export class PodStack extends TerraformStack {
                 //     )
                 //   : ["*"],
               },
+              // Anyone who can run code on a pod can use its role, so secrets
+              // tagged extra_sensitive=true are readable only by pods whose
+              // project is listed in the secret's colon-delimited
+              // allowed_stack_projects tag (e.g. ":backend:fname-registry:").
+              // Pod roles carry the project tag via the provider's defaultTags.
+              {
+                actions: ["secretsmanager:GetSecretValue"],
+                effect: "Deny",
+                resources: ["*"],
+                condition: [
+                  {
+                    test: "StringEquals",
+                    variable: "aws:ResourceTag/extra_sensitive",
+                    values: ["true"],
+                  },
+                  {
+                    test: "StringNotLikeIfExists",
+                    variable: "aws:ResourceTag/allowed_stack_projects",
+                    values: ["*:$${aws:PrincipalTag/project}:*"],
+                  },
+                ],
+              },
               {
                 actions: ["ec2:CreateTags"],
                 effect: "Allow",

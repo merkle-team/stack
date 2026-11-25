@@ -156,3 +156,11 @@ secrets:
     as: SECRET
     pods: [api] # Only exposed to the `api` pod
 ```
+
+### Extra-sensitive secrets
+
+Pods can read any Secrets Manager secret in the account except those tagged
+`extra_sensitive=true`. A pod can read one of those only if the secret's
+`allowed_stack_projects` tag lists the pod's project, colon-delimited (for
+example `:backend:fname-registry:`). Tag the secret before deploying a pod that
+maps it, or the pod will fail to fetch it at boot.
