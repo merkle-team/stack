@@ -26,6 +26,40 @@ import { TerraformStateBackend } from "../constructs/TerraformStateBackend";
 import * as zlib from "zlib";
 import { DataAwsAmi } from "@cdktf/provider-aws/lib/data-aws-ami";
 
+// Secrets Manager appends "-" and 6 random characters to every secret's ARN; match exactly that, so a grant for
+// FOO does not also cover FOO-BAR.
+export const secretArn = (
+  region: string,
+  accountId: string,
+  secretName: string
+) =>
+  `arn:aws:secretsmanager:${region}:${accountId}:secret:${secretName}-??????`;
+
+// IAM caps a managed policy at 6,144 characters (whitespace excluded) and a role at 10 attached policies by
+// default. Groups secret names so each group's ARNs fit in one policy with room for the statement around them.
+export const secretNameChunks = (
+  secretNames: string[],
+  region: string,
+  maxArnChars = 5_500
+): string[][] => {
+  const chunks: string[][] = [];
+  let current: string[] = [];
+  let size = 0;
+  for (const secretName of secretNames) {
+    // +3 for the quotes and comma around each ARN in the policy JSON; 12 = AWS account id length
+    const arnChars = secretArn(region, "000000000000", secretName).length + 3;
+    if (current.length && size + arnChars > maxArnChars) {
+      chunks.push(current);
+      current = [];
+      size = 0;
+    }
+    current.push(secretName);
+    size += arnChars;
+  }
+  if (current.length) chunks.push(current);
+  return chunks;
+};
+
 type PodStackOptions = {
   releaseId: string;
   project: string;
@@ -235,21 +269,6 @@ export class PodStack extends TerraformStack {
                 resources: ["*"], // Doesn't give permission to any secret values; see below
               },
               {
-                actions: [
-                  "secretsmanager:DescribeSecret",
-                  "secretsmanager:GetSecretValue",
-                  "secretsmanager:ListSecretVersionIds",
-                ],
-                effect: anySecrets ? "Allow" : "Deny",
-                resources: ["*"],
-                // resources: anySecrets
-                //   ? Object.keys(options.secretMappings).map(
-                //       (secretName) =>
-                //         `arn:aws:secretsmanager:${options.region}:${callerIdentity.accountId}:secret:${secretName}-*`
-                //     )
-                //   : ["*"],
-              },
-              {
                 actions: ["ec2:CreateTags"],
                 effect: "Allow",
                 // Only allow the user to update their own instance with the `release` tag
@@ -276,6 +295,49 @@ export class PodStack extends TerraformStack {
           }
         ).json,
       }).arn,
+    });
+
+    // Read access to exactly the secrets mapped to this pod (see allowedPodSecrets), split across as many
+    // policies as IAM's managed-policy size limit needs.
+    secretNameChunks(
+      Object.keys(options.secretMappings),
+      options.region
+    ).forEach((secretNames, i) => {
+      new IamRolePolicyAttachment(
+        this,
+        `${fullPodName}-secrets-policy-attachment-${i}`,
+        {
+          role: podRole.name,
+          policyArn: new IamPolicy(this, `${fullPodName}-secrets-policy-${i}`, {
+            name: `${fullPodName}-secrets-${i}`,
+            path: `/${options.project}/`,
+            description: `Secrets readable by pod ${fullPodName} (${i + 1})`,
+            policy: new DataAwsIamPolicyDocument(
+              this,
+              `${fullPodName}-secrets-policy-document-${i}`,
+              {
+                statement: [
+                  {
+                    actions: [
+                      "secretsmanager:DescribeSecret",
+                      "secretsmanager:GetSecretValue",
+                      "secretsmanager:ListSecretVersionIds",
+                    ],
+                    effect: "Allow",
+                    resources: secretNames.map((secretName) =>
+                      secretArn(
+                        options.region,
+                        callerIdentity.accountId,
+                        secretName
+                      )
+                    ),
+                  },
+                ],
+              }
+            ).json,
+          }).arn,
+        }
+      );
     });
 
     for (const rolePolicyArn of podOptions.rolePolicies || []) {
