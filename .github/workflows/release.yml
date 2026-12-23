@@ -31,7 +31,7 @@ jobs:
           chmod +x ./build/stack
           echo "${{ github.ref_name }}" | cat bin/exec-stack-via-docker.sh - > ./build/stack
 
-      - uses: softprops/action-gh-release@da05d552573ad5aba039eaac05058a918a7bf631 # v2.2.2
+      - uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
         with:
           generate_release_notes: true
           # Tags with a hyphen (e.g. v1.2.3-pre1) are treated as pre-releases
