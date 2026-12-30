@@ -109,3 +109,17 @@ export function nextReplacementStep(
 
   return { kind: "stuck" };
 }
+
+// Of the given instances, the ones the ASG still lists as InService. An
+// instance that is terminating, or that the ASG no longer lists, is not.
+export function stillInService(
+  instances: { InstanceId?: string; LifecycleState?: string }[],
+  instanceIds: string[]
+): string[] {
+  const inService = new Set(
+    instances
+      .filter((instance) => instance.LifecycleState === "InService")
+      .map((instance) => instance.InstanceId)
+  );
+  return instanceIds.filter((instanceId) => inService.has(instanceId));
+}

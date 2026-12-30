@@ -21,6 +21,7 @@ import {
   nextReplacementStep,
   planRoll,
   replacementLimits,
+  stillInService,
   type AsgSnapshot,
 } from "./replacementStep";
 import { PodStack } from "./stacks/PodStack";
@@ -1043,7 +1044,10 @@ export class App {
         ShouldDecrementDesiredCapacity: true,
       });
     }
-    await this.waitForAsgInstancesGone(asgClient, asgName, instanceIds);
+    // The instances are drained and out of Consul, so the next step can start
+    // while EC2 shuts them down, which takes about two minutes. The end of the
+    // roll still waits for that, because deleteAsg waits for the ASG to go.
+    await this.waitForAsgInstancesOutOfService(asgClient, asgName, instanceIds);
   }
 
   private async listActivePodAsgs(asgClient: AutoScaling, podName: string) {
@@ -1082,39 +1086,35 @@ export class App {
     return result.AutoScalingGroups?.[0]?.DesiredCapacity ?? 0;
   }
 
-  private async waitForAsgInstancesGone(
+  // The next retire step picks instances that are InService, so it must not
+  // start while AWS still reports the ones just terminated that way.
+  private async waitForAsgInstancesOutOfService(
     asgClient: AutoScaling,
     asgName: string,
     instanceIds: string[]
   ) {
     const timeoutMs = 180_000;
     const start = Date.now();
-    const pending = new Set(instanceIds);
-    while (pending.size > 0 && Date.now() - start < timeoutMs) {
+    let pending = instanceIds;
+    while (Date.now() - start < timeoutMs) {
       const result = await asgClient.describeAutoScalingGroups({
         AutoScalingGroupNames: [asgName],
       });
-      const stillThere = new Set(
-        (result.AutoScalingGroups?.[0]?.Instances ?? [])
-          .map((instance) => instance.InstanceId)
-          .filter((instanceId): instanceId is string => !!instanceId)
+      pending = stillInService(
+        result.AutoScalingGroups?.[0]?.Instances ?? [],
+        pending
       );
-      for (const instanceId of pending) {
-        if (!stillThere.has(instanceId)) pending.delete(instanceId);
-      }
-      if (pending.size === 0) return;
+      if (pending.length === 0) return;
       console.log(
-        `Waiting for ${pending.size} instance(s) to leave ASG ${asgName}`
+        `Waiting for ${pending.length} instance(s) in ASG ${asgName} to start terminating`
       );
       await sleep(5_000);
     }
-    if (pending.size > 0) {
-      throw new Error(
-        `Instances ${[...pending].join(
-          ", "
-        )} were still in ASG ${asgName} after ${timeoutMs}ms`
-      );
-    }
+    throw new Error(
+      `Instances ${pending.join(
+        ", "
+      )} were still in service in ASG ${asgName} after ${timeoutMs}ms`
+    );
   }
 
   private async waitForAutoScalingGroupGone(

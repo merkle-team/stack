@@ -4,6 +4,7 @@ import {
   nextReplacementStep,
   planRoll,
   replacementLimits,
+  stillInService,
   type ReplacementLimits,
 } from "./replacementStep";
 
@@ -217,5 +218,29 @@ describe("nextReplacementStep", () => {
       kind: "launch",
       count: 1,
     });
+  });
+});
+
+describe("stillInService", () => {
+  const instances = [
+    { InstanceId: "i-serving", LifecycleState: "InService" },
+    { InstanceId: "i-terminating", LifecycleState: "Terminating" },
+    { InstanceId: "i-hook", LifecycleState: "Terminating:Wait" },
+    { InstanceId: "i-other", LifecycleState: "InService" },
+  ];
+
+  test("an instance blocks the next step only while it is InService", () => {
+    expect(
+      stillInService(instances, [
+        "i-serving",
+        "i-terminating",
+        "i-hook",
+        "i-gone",
+      ])
+    ).toEqual(["i-serving"]);
+  });
+
+  test("nothing blocks once the ASG lists no instances", () => {
+    expect(stillInService([], ["i-serving"])).toEqual([]);
   });
 });
